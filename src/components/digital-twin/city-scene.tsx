@@ -8,7 +8,7 @@ import {
   ContactShadows,
 } from "@react-three/drei";
 import { useCityStore } from "@/store/use-city-store";
-import { useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 
 const DISTRICT_COLORS: Record<string, string> = {
@@ -346,7 +346,6 @@ type TrafficLaneConfiguration = {
 };
 
 const TRAFFIC_LANES: TrafficLaneConfiguration[] = [
-  // Upper horizontal road
   {
     horizontal: true,
     lane: -5.75,
@@ -363,8 +362,6 @@ const TRAFFIC_LANES: TrafficLaneConfiguration[] = [
     speed: 0.78,
     trackLength: 56,
   },
-
-  // Lower horizontal road
   {
     horizontal: true,
     lane: 4.85,
@@ -381,8 +378,6 @@ const TRAFFIC_LANES: TrafficLaneConfiguration[] = [
     speed: 0.82,
     trackLength: 56,
   },
-
-  // Left vertical road
   {
     horizontal: false,
     lane: -6.95,
@@ -399,8 +394,6 @@ const TRAFFIC_LANES: TrafficLaneConfiguration[] = [
     speed: 0.82,
     trackLength: 40,
   },
-
-  // Right vertical road
   {
     horizontal: false,
     lane: 6.05,
@@ -423,16 +416,6 @@ const TRAFFIC_LANES: TrafficLaneConfiguration[] = [
 /* TRAFFIC SIGNAL CONTROLLER                                                 */
 /* -------------------------------------------------------------------------- */
 
-/**
- * A coordinated signal cycle prevents perpendicular traffic from
- * entering an intersection simultaneously.
- *
- * Cycle:
- * 0–5.5 seconds: horizontal traffic green
- * 5.5–6.5 seconds: all directions red
- * 6.5–11.5 seconds: vertical traffic green
- * 11.5–12 seconds: all directions red
- */
 const TRAFFIC_SIGNAL_CYCLE = 12;
 
 const HORIZONTAL_GREEN_START = 0;
@@ -456,10 +439,6 @@ function normalizeTrackPosition(
   );
 }
 
-/**
- * Returns the distance to the next intersection in the
- * vehicle's direction of travel.
- */
 function getDistanceToNextIntersection(
   position: number,
   horizontal: boolean,
@@ -545,7 +524,6 @@ function TrafficVehicle({
     if (!meshRef.current || paused) return;
 
     const currentTrack = currentTrackRef.current;
-
     const phase = signalPhaseRef.current;
 
     const green = isTrafficDirectionGreen(
@@ -570,16 +548,12 @@ function TrafficVehicle({
       if (
         distanceToIntersection <= TRAFFIC_STOP_DISTANCE
       ) {
-        // Already at the stop line. Wait for the green phase.
         movement = 0;
       } else {
         const nextDistance =
           distanceToIntersection - movement;
 
-        if (
-          nextDistance < TRAFFIC_STOP_DISTANCE
-        ) {
-          // Stop exactly before entering the junction.
+        if (nextDistance < TRAFFIC_STOP_DISTANCE) {
           movement =
             distanceToIntersection - TRAFFIC_STOP_DISTANCE;
         }
@@ -658,7 +632,6 @@ function TrafficLayer({
     ? Math.max(0.65, 1 - intensity / 250)
     : 1;
 
-  // Advance the shared traffic signal clock only while simulation runs.
   useFrame((_, delta) => {
     if (paused) return;
 
@@ -701,10 +674,10 @@ function TrafficLayer({
   );
 }
 
-/**
- * Energy markers remain visible above every district.
- * They are independent of incident records.
- */
+/* -------------------------------------------------------------------------- */
+/* ENERGY MARKERS                                                             */
+/* -------------------------------------------------------------------------- */
+
 function EnergyMarkers({
   scenarioType,
   affectedDistrictIds,
@@ -766,14 +739,23 @@ function EnergyMarkers({
   );
 }
 
+/* -------------------------------------------------------------------------- */
+/* WEATHER LAYER                                                              */
+/* -------------------------------------------------------------------------- */
+
 function WeatherLayer({
   center,
   intensity,
+  compact,
 }: {
   center: [number, number, number];
   intensity: number;
+  compact: boolean;
 }) {
-  const particleCount = Math.round(90 + intensity * 0.9);
+  const particleCount = compact
+    ? Math.min(100, Math.round(55 + intensity * 0.45))
+    : Math.round(90 + intensity * 0.9);
+
   const spread = center[0] === 0 && center[2] === 0 ? 60 : 12;
 
   const particles = useMemo(
@@ -835,6 +817,10 @@ function WeatherParticle({
     </mesh>
   );
 }
+
+/* -------------------------------------------------------------------------- */
+/* HEATWAVE LAYER                                                             */
+/* -------------------------------------------------------------------------- */
 
 function HeatwaveMarker({
   position,
@@ -907,13 +893,10 @@ function HeatwaveLayer({
   );
 }
 
-/**
- * Incident markers are driven by actual incident records.
- *
- * Only unresolved incidents are displayed.
- * Multiple active incidents in one district are grouped
- * into one marker using the highest incident severity.
- */
+/* -------------------------------------------------------------------------- */
+/* INCIDENT MARKERS                                                           */
+/* -------------------------------------------------------------------------- */
+
 function IncidentMarkers() {
   const districts = useCityStore((s) => s.districts);
   const incidents = useCityStore((s) => s.incidents);
@@ -1019,7 +1002,11 @@ function IncidentMarkers() {
   );
 }
 
-function CityWorld() {
+/* -------------------------------------------------------------------------- */
+/* CITY WORLD                                                                 */
+/* -------------------------------------------------------------------------- */
+
+function CityWorld({ compact }: { compact: boolean }) {
   const districts = useCityStore((s) => s.districts);
 
   const selectedDistrictId = useCityStore(
@@ -1086,7 +1073,7 @@ function CityWorld() {
       <directionalLight
         position={[10, 20, 10]}
         intensity={2}
-        castShadow
+        castShadow={!compact}
       />
 
       <pointLight
@@ -1099,10 +1086,10 @@ function CityWorld() {
       <Stars
         radius={90}
         depth={45}
-        count={1000}
-        factor={2}
+        count={compact ? 250 : 1000}
+        factor={compact ? 1.5 : 2}
         fade
-        speed={0.3}
+        speed={compact ? 0.15 : 0.3}
       />
 
       <gridHelper
@@ -1155,6 +1142,7 @@ function CityWorld() {
         <WeatherLayer
           center={weatherCenter}
           intensity={weatherIntensity}
+          compact={compact}
         />
       )}
 
@@ -1166,12 +1154,14 @@ function CityWorld() {
 
       {overlays.incidents && <IncidentMarkers />}
 
-      <ContactShadows
-        position={[0, -0.02, 0]}
-        opacity={0.25}
-        scale={55}
-        blur={2}
-      />
+      {!compact && (
+        <ContactShadows
+          position={[0, -0.02, 0]}
+          opacity={0.25}
+          scale={55}
+          blur={2}
+        />
+      )}
 
       <OrbitControls
         makeDefault
@@ -1185,7 +1175,61 @@ function CityWorld() {
   );
 }
 
+/* -------------------------------------------------------------------------- */
+/* RESPONSIVE DIGITAL TWIN CANVAS                                            */
+/* -------------------------------------------------------------------------- */
+
 export default function CityScene() {
+  const [compact, setCompact] = useState(true);
+
+  useEffect(() => {
+    const query = "(max-width: 1024px), (pointer: coarse)";
+
+    // Fallback for browsers without matchMedia support.
+    if (typeof window.matchMedia !== "function") {
+      const updateFromViewport = () => {
+        setCompact(window.innerWidth <= 1024);
+      };
+
+      updateFromViewport();
+
+      window.addEventListener("resize", updateFromViewport, {
+        passive: true,
+      });
+
+      return () => {
+        window.removeEventListener("resize", updateFromViewport);
+      };
+    }
+
+    const mediaQuery = window.matchMedia(query);
+
+    const updateRenderingProfile = () => {
+      setCompact(
+        mediaQuery.matches ||
+          window.innerWidth <= 1024
+      );
+    };
+
+    updateRenderingProfile();
+
+    // Modern Safari, Chrome, Firefox and Edge.
+    if (typeof mediaQuery.addEventListener === "function") {
+      mediaQuery.addEventListener("change", updateRenderingProfile);
+
+      return () => {
+        mediaQuery.removeEventListener("change", updateRenderingProfile);
+      };
+    }
+
+    // Legacy Safari listener API.
+    mediaQuery.addListener(updateRenderingProfile);
+
+    return () => {
+      mediaQuery.removeListener(updateRenderingProfile);
+    };
+  }, []);
+
   return (
     <Canvas
       camera={{
@@ -1194,15 +1238,45 @@ export default function CityScene() {
         near: 0.1,
         far: 150,
       }}
-      shadows
-      dpr={[1, 1.5]}
+      shadows={!compact}
+      dpr={compact ? 1 : [1, 1.5]}
       gl={{
-        antialias: true,
+        antialias: !compact,
+        alpha: false,
+        powerPreference: compact ? "default" : "high-performance",
+        failIfMajorPerformanceCaveat: false,
+        preserveDrawingBuffer: false,
         toneMapping: THREE.ACESFilmicToneMapping,
       }}
-      style={{ width: "100%", height: "100%" }}
+      fallback={
+        <div
+          role="status"
+          style={{
+            display: "flex",
+            minHeight: 320,
+            width: "100%",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: 24,
+            borderRadius: 12,
+            background: "#080f1d",
+            color: "#cbd5e1",
+            textAlign: "center",
+            fontSize: 14,
+            lineHeight: 1.6,
+          }}
+        >
+          The 3D Digital Twin could not start on this device. Please update
+          your browser, enable WebGL, or try a device with WebGL support.
+        </div>
+      }
+      style={{
+        width: "100%",
+        height: "100%",
+        minHeight: 320,
+      }}
     >
-      <CityWorld />
+      <CityWorld compact={compact} />
     </Canvas>
   );
 }
